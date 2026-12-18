@@ -11,6 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from .decorators import AppError
 from .models import Transaction
 
 DEFAULT_CATEGORIES = ["food", "transport", "rent", "salary", "etc"]
@@ -37,6 +38,8 @@ def _write_jsonl(path: Path, rows: Iterable[dict]) -> None:
     with tmp.open("w", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        f.flush()
+        os.fsync(f.fileno())  # 디스크에 실제로 다 쓴 뒤에 교체한다
     os.replace(tmp, path)
 
 
@@ -49,9 +52,15 @@ class TransactionRepository:
 
     def iter_all(self) -> Iterator[Transaction]:
         with self.path.open(encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    yield Transaction(**json.loads(line))
+            for line_no, line in enumerate(f, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    tx = Transaction(**json.loads(line))
+                except (json.JSONDecodeError, TypeError):
+                    raise AppError(f"{self.path} {line_no}번째 줄이 손상되었습니다.",
+                                   "그 줄을 고치거나 지운 뒤 다시 실행하세요.")
+                yield tx
 
     def append(self, tx: Transaction) -> None:
         """거래 한 건을 파일 끝에 한 줄 추가한다."""

@@ -5,6 +5,7 @@
 """
 
 import csv
+from itertools import chain
 from dataclasses import replace
 from datetime import datetime
 from heapq import nlargest
@@ -49,13 +50,15 @@ def validate_type(text: str) -> str:
 
 
 def validate_amount(text: str | int) -> int:
-    try:
-        value = int(str(text).strip())
-    except ValueError:
-        raise AppError(f"금액은 숫자여야 합니다: {text}", "예: 15000 (쉼표 없이 정수)")
-    if value <= 0:
-        raise AppError("금액은 0보다 커야 합니다.", "양수를 입력하세요. 예: 15000")
-    return value
+    text = str(text).strip()
+    if not (text.isascii() and text.isdigit()) or int(text) == 0:
+        raise AppError(f"금액은 양의 정수여야 합니다: {text}", "예: 15000 (쉼표·소수점·부호 없이)")
+    return int(text)
+
+
+def clean_memo(text: str) -> str:
+    """줄바꿈·연속 공백을 공백 하나로 바꾼다(표가 깨지지 않게)."""
+    return " ".join(text.split())
 
 
 def parse_tags(text: str) -> list[str]:
@@ -72,11 +75,12 @@ class BudgetService:
         self.transactions = TransactionRepository(data_dir)
         self.categories = CategoryStore(data_dir)
         self.budgets = BudgetStore(data_dir)
+        self.category_names = self.categories.load()  # 한 번만 읽고 계속 쓴다
         # 거래의 각 필드를 검사·정리하는 함수 (add, import, update가 함께 쓴다)
         self.validators = {
             "date": validate_date, "type": validate_type,
             "category": self.validate_category, "amount": validate_amount,
-            "memo": str.strip, "tags": parse_tags,
+            "memo": clean_memo, "tags": parse_tags,
         }
 
     def _validated(self, **fields: str) -> dict:
@@ -87,25 +91,29 @@ class BudgetService:
 
     def validate_category(self, name: str) -> str:
         name = name.strip()
-        names = self.categories.load()
-        if name not in names:
+        if name not in self.category_names:
             raise AppError(
                 f"등록되지 않은 카테고리입니다: {name}",
-                f"등록된 카테고리: {', '.join(names)} / 새로 만들려면 category add",
+                f"등록된 카테고리: {', '.join(self.category_names)} / 새로 만들려면 category add",
             )
         return name
 
     def list_categories(self) -> list[str]:
-        return self.categories.load()
+        return self.category_names
+
+    def require_categories(self) -> None:
+        """카테고리 파일이 비어 있으면 거래 추가를 막는다."""
+        if not self.category_names:
+            raise AppError("등록된 카테고리가 없습니다.", "category add로 카테고리를 먼저 등록하세요.")
 
     def add_category(self, name: str) -> None:
         name = name.strip()
         if not name:
             raise AppError("카테고리명이 비어 있습니다.", "예: food")
-        names = self.categories.load()
-        if name in names:
+        if name in self.category_names:
             raise AppError(f"이미 있는 카테고리입니다: {name}", "category list로 목록을 확인하세요.")
-        self.categories.save(names + [name])
+        self.category_names.append(name)
+        self.categories.save(self.category_names)
 
     def remove_category(self, name: str) -> None:
         name = self.validate_category(name)
@@ -115,7 +123,8 @@ class BudgetService:
                 f"'{name}' 카테고리를 쓰는 거래가 {used}건 있어 삭제할 수 없습니다.",
                 "해당 거래의 카테고리를 update로 바꾸거나 delete한 뒤 다시 시도하세요.",
             )
-        self.categories.save([n for n in self.categories.load() if n != name])
+        self.category_names.remove(name)
+        self.categories.save(self.category_names)
 
     # ── 거래 추가 ──
 
@@ -181,17 +190,19 @@ class BudgetService:
 
     # ── 예산·요약 ──
 
-    def set_budget(self, month: str, amount: str | int) -> int:
+    def set_budget(self, month: str, amount: str | int) -> tuple[str, int]:
+        month, value = validate_month(month), validate_amount(amount)
         budgets = self.budgets.load()
-        budgets[validate_month(month)] = value = validate_amount(amount)
+        budgets[month] = value
         self.budgets.save(budgets)
-        return value
+        return month, value
 
     def list_budgets(self) -> dict[str, int]:
         return dict(sorted(self.budgets.load().items()))
 
     def summary(self, month: str, top: int) -> dict | None:
         """해당 월의 합계를 계산한다. 거래가 없으면 None."""
+        month = validate_month(month)
         income = expense = count = 0
         by_category: dict[str, int] = {}
         for tx in self.filter(month=month):
@@ -214,27 +225,33 @@ class BudgetService:
     # ── import / export (CSV) ──
 
     def import_csv(self, path: Path) -> tuple[int, list[str]]:
-        """CSV 거래를 일괄 등록한다. (등록 수, 건너뛴 줄과 이유) 반환."""
+        """CSV 거래를 일괄 등록한다. (등록 수, 건너뛴 줄과 이유) 반환.
+
+        파일을 끝까지 읽고 검사한 뒤에 한 번에 저장한다(중간에 실패하면 아무것도 저장하지 않음).
+        """
         if not path.exists():
             raise AppError(f"파일을 찾을 수 없습니다: {path}", "경로와 파일명을 확인하세요.")
-        imported, skipped = 0, []
+        new_txs, skipped = [], []
         next_no = int(self.transactions.next_id().split("-")[1])
-        with path.open(encoding="utf-8-sig", newline="") as f:
-            reader = csv.DictReader(f)
-            missing = set(CSV_FIELDS[:4]) - set(reader.fieldnames or [])
-            if missing:
-                raise AppError(f"CSV에 필수 컬럼이 없습니다: {', '.join(sorted(missing))}",
-                               f"헤더 예: {','.join(CSV_FIELDS)}")
-            for line_no, row in enumerate(reader, start=2):
-                try:
-                    fields = self._validated(**{k: row.get(k) or "" for k in CSV_FIELDS})
-                except AppError as e:
-                    skipped.append(f"{line_no}번째 줄: {e}")
-                    continue
-                self.transactions.append(Transaction(id=f"TX-{next_no:06d}", **fields))
-                next_no += 1
-                imported += 1
-        return imported, skipped
+        try:
+            with path.open(encoding="utf-8-sig", newline="") as f:
+                reader = csv.DictReader(f)
+                missing = set(CSV_FIELDS[:4]) - set(reader.fieldnames or [])
+                if missing:
+                    raise AppError(f"CSV에 필수 컬럼이 없습니다: {', '.join(sorted(missing))}",
+                                   f"헤더 예: {','.join(CSV_FIELDS)}")
+                for row in reader:
+                    try:
+                        fields = self._validated(**{k: row.get(k) or "" for k in CSV_FIELDS})
+                    except AppError as e:
+                        skipped.append(f"{reader.line_num}번째 줄: {e}")
+                        continue
+                    new_txs.append(Transaction(id=f"TX-{next_no + len(new_txs):06d}", **fields))
+        except UnicodeDecodeError:
+            raise AppError(f"UTF-8 파일이 아닙니다: {path}", "엑셀이라면 'CSV UTF-8' 형식으로 다시 저장하세요.")
+        if new_txs:
+            self.transactions.rewrite(chain(self.transactions.iter_all(), new_txs))
+        return len(new_txs), skipped
 
     def export_csv(self, path: Path, month: str | None = None,
                    date_from: str | None = None, date_to: str | None = None) -> int:
@@ -244,7 +261,11 @@ class BudgetService:
                            "--month YYYY-MM 또는 --from YYYY-MM-DD --to YYYY-MM-DD 를 지정하세요.")
         rows = self.filter(date_from=date_from, date_to=date_to, month=month)  # 여기서 조건 검사
         count = 0
-        with path.open("w", encoding="utf-8", newline="") as f:
+        try:
+            f = path.open("w", encoding="utf-8", newline="")
+        except OSError:
+            raise AppError(f"파일을 만들 수 없습니다: {path}", "폴더가 있는지, 파일이 다른 프로그램에서 열려 있지 않은지 확인하세요.")
+        with f:
             writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
             writer.writeheader()
             for tx in rows:

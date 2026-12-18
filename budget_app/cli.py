@@ -54,12 +54,13 @@ def service_of(args: argparse.Namespace) -> BudgetService:
 @handle_errors
 def cmd_add(args: argparse.Namespace) -> None:
     service = service_of(args)
+    service.require_categories()
     date = ask("날짜(YYYY-MM-DD): ", validate_date)
     type_ = ask("타입(income/expense): ", validate_type)
     category = ask("카테고리: ", service.validate_category)
     amount = ask("금액(양수): ", validate_amount)
-    memo = input("메모(선택): ")
-    tags = input("태그(쉼표로 구분, 없으면 엔터): ")
+    memo = ask("메모(선택): ", str)
+    tags = ask("태그(쉼표로 구분, 없으면 엔터): ", str)
     tx = service.add(date, type_, category, amount, memo, tags)
     print(f"[저장 완료] id={tx.id}")
 
@@ -102,8 +103,8 @@ def cmd_summary(args: argparse.Namespace) -> None:
 
 @handle_errors
 def cmd_budget_set(args: argparse.Namespace) -> None:
-    amount = service_of(args).set_budget(args.month, args.amount)
-    print(f"[저장 완료] {args.month} 예산 {amount}원")
+    month, amount = service_of(args).set_budget(args.month, args.amount)
+    print(f"[저장 완료] {month} 예산 {amount}원")
 
 
 @handle_errors
@@ -117,7 +118,7 @@ def cmd_budget_list(args: argparse.Namespace) -> None:
 
 @handle_errors
 def cmd_category_add(args: argparse.Namespace) -> None:
-    name = input("카테고리명: ").strip()
+    name = ask("카테고리명: ", str).strip()
     service_of(args).add_category(name)
     print(f"[저장 완료] category={name}")
 
@@ -130,7 +131,7 @@ def cmd_category_list(args: argparse.Namespace) -> None:
 
 @handle_errors
 def cmd_category_remove(args: argparse.Namespace) -> None:
-    name = input("삭제할 카테고리명: ").strip()
+    name = ask("삭제할 카테고리명: ", str).strip()
     service_of(args).remove_category(name)
     print(f"[삭제 완료] category={name}")
 
