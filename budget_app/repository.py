@@ -16,6 +16,18 @@ from .models import Transaction
 DEFAULT_CATEGORIES = ["food", "transport", "rent", "salary", "etc"]
 
 
+def _prepare(data_dir: Path, filename: str) -> Path:
+    """저장 폴더가 없으면 만들고, 파일 경로를 돌려준다."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir / filename
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    """작은 파일(카테고리·예산)용: 한 번에 전부 읽는다."""
+    with path.open(encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
 def _write_jsonl(path: Path, rows: Iterable[dict]) -> None:
     """임시 파일에 전부 쓴 뒤 원본과 한 번에 바꿔치기한다(원자적 교체).
 
@@ -32,8 +44,7 @@ class TransactionRepository:
     """거래 파일(transactions.jsonl)을 다룬다."""
 
     def __init__(self, data_dir: Path) -> None:
-        data_dir.mkdir(parents=True, exist_ok=True)
-        self.path = data_dir / "transactions.jsonl"
+        self.path = _prepare(data_dir, "transactions.jsonl")
         self.path.touch(exist_ok=True)
 
     def iter_all(self) -> Iterator[Transaction]:
@@ -60,34 +71,29 @@ class TransactionRepository:
 
 
 class CategoryStore:
-    """카테고리 파일(categories.jsonl)을 다룬다. 작은 파일이라 한 번에 읽는다."""
+    """카테고리 파일(categories.jsonl)을 다룬다."""
 
     def __init__(self, data_dir: Path) -> None:
-        data_dir.mkdir(parents=True, exist_ok=True)
-        self.path = data_dir / "categories.jsonl"
+        self.path = _prepare(data_dir, "categories.jsonl")
         if not self.path.exists():  # 첫 실행: 기본 카테고리 자동 생성
             self.save(DEFAULT_CATEGORIES)
 
     def load(self) -> list[str]:
-        with self.path.open(encoding="utf-8") as f:
-            return [json.loads(line)["name"] for line in f if line.strip()]
+        return [row["name"] for row in _read_jsonl(self.path)]
 
     def save(self, names: list[str]) -> None:
         _write_jsonl(self.path, ({"name": n} for n in names))
 
 
 class BudgetStore:
-    """월 예산 파일(budgets.jsonl)을 다룬다. 작은 파일이라 한 번에 읽는다."""
+    """월 예산 파일(budgets.jsonl)을 다룬다."""
 
     def __init__(self, data_dir: Path) -> None:
-        data_dir.mkdir(parents=True, exist_ok=True)
-        self.path = data_dir / "budgets.jsonl"
+        self.path = _prepare(data_dir, "budgets.jsonl")
         self.path.touch(exist_ok=True)
 
     def load(self) -> dict[str, int]:
-        with self.path.open(encoding="utf-8") as f:
-            rows = [json.loads(line) for line in f if line.strip()]
-        return {row["month"]: row["amount"] for row in rows}
+        return {row["month"]: row["amount"] for row in _read_jsonl(self.path)}
 
     def save(self, budgets: dict[str, int]) -> None:
         _write_jsonl(self.path, ({"month": m, "amount": a} for m, a in budgets.items()))

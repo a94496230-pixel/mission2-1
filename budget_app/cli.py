@@ -7,12 +7,10 @@ import argparse
 from pathlib import Path
 from typing import Callable, TypeVar
 
-from .decorators import handle_errors
-from .errors import AppError
+from .decorators import AppError, handle_errors, print_error
 from .formatter import format_table
 from .models import Transaction
-from .services import (BudgetService, parse_tags, validate_amount, validate_date,
-                       validate_type)
+from .services import BudgetService, validate_amount, validate_date, validate_type
 
 T = TypeVar("T")
 
@@ -27,14 +25,7 @@ def ask(prompt: str, check: Callable[[str], T]) -> T:
         except EOFError:
             raise AppError("입력이 중단되었습니다.", "명령을 다시 실행하세요.")
         except AppError as e:
-            print(f"[오류] {e}")
-            if e.hint:
-                print(f"[힌트] {e.hint}")
-
-
-def format_tx(tx: Transaction) -> str:
-    tags = " ".join(f"#{t}" for t in tx.tags)
-    return " | ".join([tx.id, tx.date, f"{tx.type:<7}", tx.category, str(tx.amount), tx.memo, tags]).rstrip(" |")
+            print_error(e)
 
 
 def print_txs(txs: list[Transaction]) -> None:
@@ -45,6 +36,13 @@ def print_txs(txs: list[Transaction]) -> None:
     rows = [[tx.id, tx.date, tx.type, tx.category, str(tx.amount), tx.memo,
              " ".join(f"#{t}" for t in tx.tags)] for tx in txs]
     print(format_table(headers, rows, right_columns=frozenset({4})))
+
+
+def positive_int(text: str) -> int:
+    """--limit, --top 옵션용: 1 이상의 정수만 받는다."""
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"1 이상의 정수여야 합니다: {text}")
+    return int(text)
 
 
 def service_of(args: argparse.Namespace) -> BudgetService:
@@ -61,15 +59,13 @@ def cmd_add(args: argparse.Namespace) -> None:
     category = ask("카테고리: ", service.validate_category)
     amount = ask("금액(양수): ", validate_amount)
     memo = input("메모(선택): ")
-    tags = parse_tags(input("태그(쉼표로 구분, 없으면 엔터): "))
+    tags = input("태그(쉼표로 구분, 없으면 엔터): ")
     tx = service.add(date, type_, category, amount, memo, tags)
     print(f"[저장 완료] id={tx.id}")
 
 
 @handle_errors
 def cmd_list(args: argparse.Namespace) -> None:
-    if args.limit <= 0:
-        raise AppError("--limit은 1 이상이어야 합니다.", "예: list --limit 5")
     print_txs(service_of(args).latest(args.limit))
 
 
@@ -83,8 +79,6 @@ def cmd_search(args: argparse.Namespace) -> None:
 
 @handle_errors
 def cmd_summary(args: argparse.Namespace) -> None:
-    if args.top <= 0:
-        raise AppError("--top은 1 이상이어야 합니다.", "예: summary --month 2024-01 --top 3")
     result = service_of(args).summary(args.month, args.top)
     if result is None:
         print(f"{args.month}: 데이터 없음")
@@ -144,10 +138,11 @@ def cmd_category_remove(args: argparse.Namespace) -> None:
 @handle_errors
 def cmd_update(args: argparse.Namespace) -> None:
     tx = service_of(args).update(
-        args.id, date=args.date, type_=args.type, category=args.category,
+        args.id, date=args.date, type=args.type, category=args.category,
         amount=args.amount, memo=args.memo, tags=args.tags,
     )
-    print(f"[수정 완료] {format_tx(tx)}")
+    print("[수정 완료]")
+    print_txs([tx])
 
 
 @handle_errors
@@ -158,10 +153,10 @@ def cmd_delete(args: argparse.Namespace) -> None:
 
 @handle_errors
 def cmd_import(args: argparse.Namespace) -> None:
-    imported, skipped, reasons = service_of(args).import_csv(Path(args.source))
-    for reason in reasons:
+    imported, skipped = service_of(args).import_csv(Path(args.source))
+    for reason in skipped:
         print(f"[건너뜀] {reason}")
-    print(f"[완료] imported={imported}, skipped={skipped}")
+    print(f"[완료] imported={imported}, skipped={len(skipped)}")
 
 
 @handle_errors
@@ -185,7 +180,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_add)
 
     p = sub.add_parser("list", parents=[common], help="거래 목록 (최신순)")
-    p.add_argument("--limit", type=int, default=10, help="보여 줄 개수 (기본값: 10)")
+    p.add_argument("--limit", type=positive_int, default=10, help="보여 줄 개수 (기본값: 10)")
     p.set_defaults(func=cmd_list)
 
     p = sub.add_parser("search", parents=[common], help="조건 검색 (최신순)")
@@ -199,7 +194,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("summary", parents=[common], help="월별 요약")
     p.add_argument("--month", required=True, help="YYYY-MM")
-    p.add_argument("--top", type=int, default=3, help="지출 상위 카테고리 개수 (기본값: 3)")
+    p.add_argument("--top", type=positive_int, default=3, help="지출 상위 카테고리 개수 (기본값: 3)")
     p.set_defaults(func=cmd_summary)
 
     budget = sub.add_parser("budget", help="월 예산 설정/조회")

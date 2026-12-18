@@ -11,7 +11,7 @@ from heapq import nlargest
 from pathlib import Path
 from typing import Iterator
 
-from .errors import AppError
+from .decorators import AppError
 from .models import Transaction
 from .repository import BudgetStore, CategoryStore, TransactionRepository
 
@@ -21,20 +21,24 @@ CSV_FIELDS = ["date", "type", "category", "amount", "memo", "tags"]
 
 # ── 입력 검증: 잘못된 값이면 원인 + 힌트를 담은 AppError를 던진다 ──
 
-def validate_date(text: str) -> str:
+def _check_format(text: str, fmt: str, label: str, shape: str, example: str) -> str:
+    """달력에 있는 값이고, 자릿수까지 맞는지(2024-1 X, 2024-01 O) 검사한다."""
+    text = text.strip()
     try:
-        datetime.strptime(text.strip(), "%Y-%m-%d")
+        ok = datetime.strptime(text, fmt).strftime(fmt) == text
     except ValueError:
-        raise AppError("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).", "예: 2024-01-15")
-    return text.strip()
+        ok = False
+    if not ok:
+        raise AppError(f"{label} 형식이 올바르지 않습니다 ({shape}).", f"예: {example}")
+    return text
+
+
+def validate_date(text: str) -> str:
+    return _check_format(text, "%Y-%m-%d", "날짜", "YYYY-MM-DD", "2024-01-15")
 
 
 def validate_month(text: str) -> str:
-    try:
-        datetime.strptime(text.strip(), "%Y-%m")
-    except ValueError:
-        raise AppError("월 형식이 올바르지 않습니다 (YYYY-MM).", "예: 2024-01")
-    return text.strip()
+    return _check_format(text, "%Y-%m", "월", "YYYY-MM", "2024-01")
 
 
 def validate_type(text: str) -> str:
@@ -68,6 +72,16 @@ class BudgetService:
         self.transactions = TransactionRepository(data_dir)
         self.categories = CategoryStore(data_dir)
         self.budgets = BudgetStore(data_dir)
+        # 거래의 각 필드를 검사·정리하는 함수 (add, import, update가 함께 쓴다)
+        self.validators = {
+            "date": validate_date, "type": validate_type,
+            "category": self.validate_category, "amount": validate_amount,
+            "memo": str.strip, "tags": parse_tags,
+        }
+
+    def _validated(self, **fields: str) -> dict:
+        """받은 필드만 검사해서 정리된 값으로 돌려준다."""
+        return {name: self.validators[name](value) for name, value in fields.items()}
 
     # ── 카테고리 ──
 
@@ -105,17 +119,10 @@ class BudgetService:
 
     # ── 거래 추가 ──
 
-    def add(self, date: str, type_: str, category: str, amount: int,
-            memo: str = "", tags: list[str] | None = None) -> Transaction:
-        tx = Transaction(
-            id=self.transactions.next_id(),
-            date=validate_date(date),
-            type=validate_type(type_),
-            category=self.validate_category(category),
-            amount=validate_amount(amount),
-            memo=memo.strip(),
-            tags=tags or [],
-        )
+    def add(self, date: str, type_: str, category: str, amount: str | int,
+            memo: str = "", tags: str = "") -> Transaction:
+        tx = Transaction(id=self.transactions.next_id(), **self._validated(
+            date=date, type=type_, category=category, amount=amount, memo=memo, tags=tags))
         self.transactions.append(tx)
         return tx
 
@@ -129,31 +136,22 @@ class BudgetService:
                month: str | None = None, category: str | None = None,
                type_: str | None = None, q: str | None = None,
                tag: str | None = None) -> Iterator[Transaction]:
-        """조건에 맞는 거래만 하나씩 내보내는 제너레이터."""
-        if date_from:
-            date_from = validate_date(date_from)
-        if date_to:
-            date_to = validate_date(date_to)
-        if month:
-            month = validate_month(month)
-        if type_:
-            type_ = validate_type(type_)
-        for tx in self.transactions.iter_all():
-            if date_from and tx.date < date_from:
-                continue
-            if date_to and tx.date > date_to:
-                continue
-            if month and not tx.date.startswith(month):
-                continue
-            if category and tx.category != category:
-                continue
-            if type_ and tx.type != type_:
-                continue
-            if q and q.lower() not in tx.memo.lower():
-                continue
-            if tag and tag not in tx.tags:
-                continue
-            yield tx
+        """조건을 먼저 검사한 뒤, 조건에 맞는 거래만 하나씩 내보내는 제너레이터를 돌려준다."""
+        date_from = validate_date(date_from) if date_from else None
+        date_to = validate_date(date_to) if date_to else None
+        month = validate_month(month) if month else None
+        type_ = validate_type(type_) if type_ else None
+
+        def matches(tx: Transaction) -> bool:
+            return ((not date_from or tx.date >= date_from)
+                    and (not date_to or tx.date <= date_to)
+                    and (not month or tx.date.startswith(month))
+                    and (not category or tx.category == category)
+                    and (not type_ or tx.type == type_)
+                    and (not q or q.lower() in tx.memo.lower())
+                    and (not tag or tag in tx.tags))
+
+        return (tx for tx in self.transactions.iter_all() if matches(tx))
 
     def search(self, **conditions: str | None) -> list[Transaction]:
         """조건에 맞는 거래만 모아 최신순으로 정렬한다."""
@@ -167,29 +165,14 @@ class BudgetService:
                 return tx
         raise AppError(f"없는 데이터입니다: id={tx_id}", "list나 search로 id를 확인하세요.")
 
-    def update(self, tx_id: str, date: str | None = None, type_: str | None = None,
-               category: str | None = None, amount: str | None = None,
-               memo: str | None = None, tags: str | None = None) -> Transaction:
+    def update(self, tx_id: str, **fields: str | None) -> Transaction:
+        """옵션으로 받은 필드(None이 아닌 것)만 검사해서 바꾼다."""
         old = self._find(tx_id)
-        changes: dict = {}
-        if date is not None:
-            changes["date"] = validate_date(date)
-        if type_ is not None:
-            changes["type"] = validate_type(type_)
-        if category is not None:
-            changes["category"] = self.validate_category(category)
-        if amount is not None:
-            changes["amount"] = validate_amount(amount)
-        if memo is not None:
-            changes["memo"] = memo.strip()
-        if tags is not None:
-            changes["tags"] = parse_tags(tags)
+        changes = self._validated(**{k: v for k, v in fields.items() if v is not None})
         if not changes:
             raise AppError("바꿀 항목이 없습니다.", "예: update --id TX-000001 --amount 20000")
         new = replace(old, **changes)
-        self.transactions.rewrite(
-            new if tx.id == tx_id else tx for tx in self.transactions.iter_all()
-        )
+        self.transactions.rewrite(new if tx.id == tx_id else tx for tx in self.transactions.iter_all())
         return new
 
     def delete(self, tx_id: str) -> None:
@@ -199,10 +182,8 @@ class BudgetService:
     # ── 예산·요약 ──
 
     def set_budget(self, month: str, amount: str | int) -> int:
-        month = validate_month(month)
-        value = validate_amount(amount)
         budgets = self.budgets.load()
-        budgets[month] = value
+        budgets[validate_month(month)] = value = validate_amount(amount)
         self.budgets.save(budgets)
         return value
 
@@ -222,50 +203,38 @@ class BudgetService:
                 by_category[tx.category] = by_category.get(tx.category, 0) + tx.amount
         if count == 0:
             return None
-        top_items = sorted(by_category.items(), key=lambda kv: kv[1], reverse=True)[:top]
         return {
             "income": income,
             "expense": expense,
             "balance": income - expense,
-            "top": top_items,
+            "top": sorted(by_category.items(), key=lambda kv: kv[1], reverse=True)[:top],
             "budget": self.budgets.load().get(month),
         }
 
     # ── import / export (CSV) ──
 
-    def import_csv(self, path: Path) -> tuple[int, int, list[str]]:
-        """CSV 거래를 일괄 등록한다. (등록 수, 건너뛴 수, 건너뛴 이유) 반환."""
+    def import_csv(self, path: Path) -> tuple[int, list[str]]:
+        """CSV 거래를 일괄 등록한다. (등록 수, 건너뛴 줄과 이유) 반환."""
         if not path.exists():
             raise AppError(f"파일을 찾을 수 없습니다: {path}", "경로와 파일명을 확인하세요.")
-        imported, skipped, reasons = 0, 0, []
+        imported, skipped = 0, []
         next_no = int(self.transactions.next_id().split("-")[1])
         with path.open(encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
-            missing = {"date", "type", "category", "amount"} - set(reader.fieldnames or [])
+            missing = set(CSV_FIELDS[:4]) - set(reader.fieldnames or [])
             if missing:
-                raise AppError(
-                    f"CSV에 필수 컬럼이 없습니다: {', '.join(sorted(missing))}",
-                    "헤더 예: date,type,category,amount,memo,tags",
-                )
+                raise AppError(f"CSV에 필수 컬럼이 없습니다: {', '.join(sorted(missing))}",
+                               f"헤더 예: {','.join(CSV_FIELDS)}")
             for line_no, row in enumerate(reader, start=2):
                 try:
-                    tx = Transaction(
-                        id=f"TX-{next_no:06d}",
-                        date=validate_date(row["date"] or ""),
-                        type=validate_type(row["type"] or ""),
-                        category=self.validate_category(row["category"] or ""),
-                        amount=validate_amount(row["amount"] or ""),
-                        memo=(row.get("memo") or "").strip(),
-                        tags=parse_tags(row.get("tags") or ""),
-                    )
+                    fields = self._validated(**{k: row.get(k) or "" for k in CSV_FIELDS})
                 except AppError as e:
-                    skipped += 1
-                    reasons.append(f"{line_no}번째 줄: {e}")
+                    skipped.append(f"{line_no}번째 줄: {e}")
                     continue
-                self.transactions.append(tx)
+                self.transactions.append(Transaction(id=f"TX-{next_no:06d}", **fields))
                 next_no += 1
                 imported += 1
-        return imported, skipped, reasons
+        return imported, skipped
 
     def export_csv(self, path: Path, month: str | None = None,
                    date_from: str | None = None, date_to: str | None = None) -> int:
@@ -273,18 +242,13 @@ class BudgetService:
         if not (month or date_from or date_to):
             raise AppError("내보낼 기간 조건이 없습니다.",
                            "--month YYYY-MM 또는 --from YYYY-MM-DD --to YYYY-MM-DD 를 지정하세요.")
-        # 파일을 만들기 전에 조건부터 검사한다(잘못된 조건으로 빈 파일이 생기지 않게).
-        month = validate_month(month) if month else None
-        date_from = validate_date(date_from) if date_from else None
-        date_to = validate_date(date_to) if date_to else None
+        rows = self.filter(date_from=date_from, date_to=date_to, month=month)  # 여기서 조건 검사
         count = 0
         with path.open("w", encoding="utf-8", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
             writer.writeheader()
-            for tx in self.filter(date_from=date_from, date_to=date_to, month=month):
-                writer.writerow({
-                    "date": tx.date, "type": tx.type, "category": tx.category,
-                    "amount": tx.amount, "memo": tx.memo, "tags": ",".join(tx.tags),
-                })
+            for tx in rows:
+                writer.writerow({"date": tx.date, "type": tx.type, "category": tx.category,
+                                 "amount": tx.amount, "memo": tx.memo, "tags": ",".join(tx.tags)})
                 count += 1
         return count

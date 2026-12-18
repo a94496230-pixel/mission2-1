@@ -115,6 +115,5 @@ date,type,category,amount,memo,tags
 | `budget_app/services.py` | 서비스 | 입력 검증, 검색, 요약, 예산, 카테고리 규칙, CSV import/export |
 | `budget_app/cli.py` | CLI | 명령·옵션 해석(argparse), 대화형 입력, 화면 출력 |
 | `budget_app/formatter.py` | 출력 포맷 | (보너스) list·search 결과를 칸이 맞는 표로 만듦. 한글은 2칸으로 계산 |
-| `budget_app/decorators.py` | 공통 관심사 | `handle_errors`: 모든 명령의 오류를 원인+힌트로 바꾸고 종료 코드를 정함 |
-| `budget_app/errors.py` | 공통 | `AppError`(원인 + 힌트를 담는 오류) |
+| `budget_app/decorators.py` | 공통 관심사 | `AppError`(원인 + 힌트를 담는 오류)와 `handle_errors`(모든 명령의 오류를 원인+힌트로 바꾸고 종료 코드를 정함) |
 | `budget_app/__main__.py` | 시작점 | `python -m budget_app` 실행 시 `cli.main()` 호출 |
