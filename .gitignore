@@ -4,3 +4,6 @@ __pycache__/
 data/
 *.tmp
 export.csv
+
+# 발표 대본 (GitHub에 올리지 않음)
+발표대본.md
