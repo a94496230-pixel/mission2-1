@@ -1,0 +1,306 @@
+
+==================================================
+## 실행 환경
+==================================================
+실행 시각: 2026-12-18 12:34:45
+Python 3.12.10
+
+==================================================
+## 3-0. 시작 전 정리 (data 폴더 삭제)
+==================================================
+$ ls data
+ls: cannot access 'data': No such file or directory
+
+==================================================
+## 3-1. import: 예시 거래 가져오기 (첫 실행이라 저장 파일 3개 자동 생성)
+==================================================
+
+$ python -m budget_app import --from sample_import.csv
+[건너뜀] 7번째 줄: 날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).
+[완료] imported=5, skipped=1
+[종료 코드] 0
+
+$ ls data
+budgets.jsonl
+categories.jsonl
+transactions.jsonl
+
+==================================================
+## 3-2. add: 대화형 추가 (틀린 날짜를 먼저 넣어 재입력 확인)
+==================================================
+
+$ python -m budget_app add
+(입력한 값: 2026-13-40/2026-12-18/expense/food/8000/커피/cafe)
+날짜(YYYY-MM-DD): [오류] 날짜 형식이 올바르지 않습니다 (YYYY-MM-DD).
+[힌트] 예: 2024-01-15
+날짜(YYYY-MM-DD): 타입(income/expense): 카테고리: 금액(양수): 메모(선택): 태그(쉼표로 구분, 없으면 엔터): [저장 완료] id=TX-000006
+[종료 코드] 0
+
+==================================================
+## 3-3. list: 최신순
+==================================================
+
+$ python -m budget_app list --limit 5
+ID        | 날짜       | 타입    | 카테고리  |   금액 | 메모          | 태그
+----------+------------+---------+-----------+--------+---------------+--------------
+TX-000006 | 2026-12-18 | expense | food      |   8000 | 커피          | #cafe
+TX-000005 | 2026-12-15 | expense | food      |  30000 | 저녁, 친구랑  | #meal #friend
+TX-000004 | 2026-12-10 | expense | transport |  55000 | 교통카드 충전 |
+TX-000003 | 2026-12-05 | expense | food      |  12000 | 점심 김밥     | #meal
+TX-000002 | 2026-12-02 | expense | rent      | 500000 | 월세          |
+[종료 코드] 0
+
+==================================================
+## 3-4. search: 조건 검색
+==================================================
+
+$ python -m budget_app search --from 2026-12-05 --to 2026-12-15
+ID        | 날짜       | 타입    | 카테고리  |  금액 | 메모          | 태그
+----------+------------+---------+-----------+-------+---------------+--------------
+TX-000005 | 2026-12-15 | expense | food      | 30000 | 저녁, 친구랑  | #meal #friend
+TX-000004 | 2026-12-10 | expense | transport | 55000 | 교통카드 충전 |
+TX-000003 | 2026-12-05 | expense | food      | 12000 | 점심 김밥     | #meal
+[종료 코드] 0
+
+$ python -m budget_app search --category food --tag meal
+ID        | 날짜       | 타입    | 카테고리 |  금액 | 메모         | 태그
+----------+------------+---------+----------+-------+--------------+--------------
+TX-000005 | 2026-12-15 | expense | food     | 30000 | 저녁, 친구랑 | #meal #friend
+TX-000003 | 2026-12-05 | expense | food     | 12000 | 점심 김밥    | #meal
+[종료 코드] 0
+
+$ python -m budget_app search --q 월세 --type expense
+ID        | 날짜       | 타입    | 카테고리 |   금액 | 메모 | 태그
+----------+------------+---------+----------+--------+------+-----
+TX-000002 | 2026-12-02 | expense | rent     | 500000 | 월세 |
+[종료 코드] 0
+
+==================================================
+## 3-5. budget: 예산 저장과 조회
+==================================================
+
+$ python -m budget_app budget set --month 2026-12 --amount 500000
+[저장 완료] 2026-12 예산 500000원
+[종료 코드] 0
+
+$ python -m budget_app budget list
+- 2026-12: 500000원
+[종료 코드] 0
+
+==================================================
+## 3-6. summary: 월별 요약 + 예산 사용률 + 초과 경고
+==================================================
+
+$ python -m budget_app summary --month 2026-12 --top 3
+총 수입: 3000000원
+총 지출: 605000원
+잔액: 2395000원
+예산: 500000원 (사용률 121.0%)
+[경고] 예산을 105000원 초과했습니다!
+
+지출 TOP 3
+1) rent 500000원
+2) transport 55000원
+3) food 50000원
+[종료 코드] 0
+
+$ python -m budget_app summary --month 2026-11
+2026-11: 데이터 없음
+[종료 코드] 0
+
+==================================================
+## 3-7. category: 추가 / 목록 / 삭제 (사용 중이면 삭제 막기)
+==================================================
+
+$ python -m budget_app category list
+- food
+- transport
+- rent
+- salary
+- etc
+[종료 코드] 0
+
+$ python -m budget_app category add
+(입력한 값: hobby)
+카테고리명: [저장 완료] category=hobby
+[종료 코드] 0
+
+$ python -m budget_app category list
+- food
+- transport
+- rent
+- salary
+- etc
+- hobby
+[종료 코드] 0
+
+$ python -m budget_app category remove
+(입력한 값: food)
+삭제할 카테고리명: [오류] 'food' 카테고리를 쓰는 거래가 3건 있어 삭제할 수 없습니다.
+[힌트] 해당 거래의 카테고리를 update로 바꾸거나 delete한 뒤 다시 시도하세요.
+[종료 코드] 1
+
+$ python -m budget_app category remove
+(입력한 값: hobby)
+삭제할 카테고리명: [삭제 완료] category=hobby
+[종료 코드] 0
+
+$ python -m budget_app category list
+- food
+- transport
+- rent
+- salary
+- etc
+[종료 코드] 0
+
+==================================================
+## 3-8. update: 옵션 방식 수정
+==================================================
+
+$ python -m budget_app update --id TX-000003 --amount 15000 --memo 점심 김밥, 음료
+[수정 완료]
+ID        | 날짜       | 타입    | 카테고리 |  금액 | 메모            | 태그
+----------+------------+---------+----------+-------+-----------------+------
+TX-000003 | 2026-12-05 | expense | food     | 15000 | 점심 김밥, 음료 | #meal
+[종료 코드] 0
+
+==================================================
+## 3-9. delete: 있는 id / 없는 id
+==================================================
+
+$ python -m budget_app delete --id TX-000004
+[삭제 완료] id=TX-000004
+[종료 코드] 0
+
+$ python -m budget_app delete --id TX-999999
+[오류] 없는 데이터입니다: id=TX-999999
+[힌트] list나 search로 id를 확인하세요.
+[종료 코드] 1
+
+==================================================
+## 3-10. export: 월 / 기간 / 조건 없음
+==================================================
+
+$ python -m budget_app export --out export.csv --month 2026-12
+[완료] export.csv (5 records)
+[종료 코드] 0
+
+$ cat export.csv
+date,type,category,amount,memo,tags
+2026-12-01,income,salary,3000000,12월 월급,
+2026-12-02,expense,rent,500000,월세,
+2026-12-05,expense,food,15000,"점심 김밥, 음료",meal
+2026-12-15,expense,food,30000,"저녁, 친구랑","meal,friend"
+2026-12-18,expense,food,8000,커피,cafe
+
+$ python -m budget_app export --out export.csv --from 2026-12-01 --to 2026-12-10
+[완료] export.csv (3 records)
+[종료 코드] 0
+
+$ python -m budget_app export --out export.csv
+[오류] 내보낼 기간 조건이 없습니다.
+[힌트] --month YYYY-MM 또는 --from YYYY-MM-DD --to YYYY-MM-DD 를 지정하세요.
+[종료 코드] 1
+
+==================================================
+## 3-11. --help
+==================================================
+
+$ python -m budget_app --help
+usage: python -m budget_app [-h] <command> ...
+
+나만의 용돈 기입장
+
+positional arguments:
+  <command>
+    add       거래 추가 (대화형 입력)
+    list      거래 목록 (최신순)
+    search    조건 검색 (최신순)
+    summary   월별 요약
+    budget    월 예산 설정/조회
+    category  카테고리 관리
+    update    거래 수정 (옵션 방식)
+    delete    거래 삭제
+    import    CSV에서 거래 가져오기
+    export    거래를 CSV로 내보내기
+
+options:
+  -h, --help  show this help message and exit
+[종료 코드] 0
+
+$ python -m budget_app search --help
+usage: python -m budget_app search [-h] [--data-dir DATA_DIR]
+                                   [--from DATE_FROM] [--to DATE_TO]
+                                   [--category CATEGORY] [--type TYPE] [--q Q]
+                                   [--tag TAG]
+
+options:
+  -h, --help           show this help message and exit
+  --data-dir DATA_DIR  저장 폴더 (기본값: ./data)
+  --from DATE_FROM     시작 날짜 YYYY-MM-DD
+  --to DATE_TO         끝 날짜 YYYY-MM-DD
+  --category CATEGORY  카테고리
+  --type TYPE          income 또는 expense
+  --q Q                메모에 들어간 키워드
+  --tag TAG            태그
+[종료 코드] 0
+
+==================================================
+## 영구 저장 확인: 저장 파일 내용
+==================================================
+
+$ cat data/transactions.jsonl
+{"id": "TX-000001", "date": "2026-12-01", "type": "income", "category": "salary", "amount": 3000000, "memo": "12월 월급", "tags": []}
+{"id": "TX-000002", "date": "2026-12-02", "type": "expense", "category": "rent", "amount": 500000, "memo": "월세", "tags": []}
+{"id": "TX-000003", "date": "2026-12-05", "type": "expense", "category": "food", "amount": 15000, "memo": "점심 김밥, 음료", "tags": ["meal"]}
+{"id": "TX-000005", "date": "2026-12-15", "type": "expense", "category": "food", "amount": 30000, "memo": "저녁, 친구랑", "tags": ["meal", "friend"]}
+{"id": "TX-000006", "date": "2026-12-18", "type": "expense", "category": "food", "amount": 8000, "memo": "커피", "tags": ["cafe"]}
+
+$ cat data/categories.jsonl
+{"name": "food"}
+{"name": "transport"}
+{"name": "rent"}
+{"name": "salary"}
+{"name": "etc"}
+
+$ cat data/budgets.jsonl
+{"month": "2026-12", "amount": 500000}
+
+==================================================
+## 영구 저장 확인: 프로그램을 새로 실행해도 데이터가 그대로인지
+==================================================
+(위의 명령들은 모두 각각 따로 실행된 프로그램입니다. 아래도 새로 실행한 프로그램입니다.)
+
+$ python -m budget_app list
+ID        | 날짜       | 타입    | 카테고리 |    금액 | 메모            | 태그
+----------+------------+---------+----------+---------+-----------------+--------------
+TX-000006 | 2026-12-18 | expense | food     |    8000 | 커피            | #cafe
+TX-000005 | 2026-12-15 | expense | food     |   30000 | 저녁, 친구랑    | #meal #friend
+TX-000003 | 2026-12-05 | expense | food     |   15000 | 점심 김밥, 음료 | #meal
+TX-000002 | 2026-12-02 | expense | rent     |  500000 | 월세            |
+TX-000001 | 2026-12-01 | income  | salary   | 3000000 | 12월 월급       |
+[종료 코드] 0
+
+$ python -m budget_app budget list
+- 2026-12: 500000원
+[종료 코드] 0
+
+$ python -m budget_app category list
+- food
+- transport
+- rent
+- salary
+- etc
+[종료 코드] 0
+
+$ python -m budget_app summary --month 2026-12 --top 3
+총 수입: 3000000원
+총 지출: 553000원
+잔액: 2447000원
+예산: 500000원 (사용률 110.6%)
+[경고] 예산을 53000원 초과했습니다!
+
+지출 TOP 3
+1) rent 500000원
+2) food 53000원
+[종료 코드] 0
