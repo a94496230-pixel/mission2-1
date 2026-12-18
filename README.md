@@ -32,40 +32,175 @@ python -m budget_app <command> --help  # 명령별 사용법
 
 ## 주요 명령 예시
 
+아래 순서대로 하나씩 복사해 실행하면 10개 기능을 모두 시연할 수 있습니다. 깨끗한 상태에서 시작하려면 `data/` 폴더를 지운 뒤 시작하세요. id는 깨끗한 상태에서 1번부터 실행했을 때 기준입니다.
+
+### 0. 시작 전 정리 (선택)
+
+**저장 데이터 지우기**  
+PowerShell에서는 `Remove-Item -Recurse -Force data`
+
 ```bash
-# 거래 추가 (대화형: 날짜 → 타입 → 카테고리 → 금액 → 메모 → 태그 순서로 입력, 잘못 입력하면 다시 물어봄)
+rm -rf data
+```
+
+### 1. 가져오기 (import)
+
+**예시 거래 5건 가져오기**  
+`sample_import.csv`의 마지막 줄은 날짜가 틀린 줄이라 건너뜁니다.
+
+```bash
+python -m budget_app import --from sample_import.csv
+```
+
+### 2. 거래 추가 (add)
+
+**대화형으로 추가**  
+날짜 → 타입 → 카테고리 → 금액 → 메모 → 태그 순서로 입력합니다. 잘못 입력하면 다시 물어봅니다. 예: `2026-12-18` / `expense` / `food` / `8000` / `커피` / `cafe`
+
+```bash
 python -m budget_app add
+```
 
-# 목록 (최신순, 기본 10건)
+### 3. 목록 (list)
+
+**최신순 5건**
+
+```bash
 python -m budget_app list --limit 5
+```
 
-# 검색 (조건은 함께 써도 됨, 결과는 최신순)
-python -m budget_app search --from 2024-01-01 --to 2024-01-31
-python -m budget_app search --category food --type expense
-python -m budget_app search --q 점심 --tag meal
+### 4. 검색 (search)
 
-# 월별 요약 (총수입/총지출/잔액 + 지출 TOP N, 예산이 있으면 사용률과 초과 경고)
-python -m budget_app summary --month 2024-01 --top 3
+**기간으로 검색**
 
-# 예산
-python -m budget_app budget set --month 2024-01 --amount 500000
+```bash
+python -m budget_app search --from 2026-12-05 --to 2026-12-15
+```
+
+**카테고리 + 태그로 검색**
+
+```bash
+python -m budget_app search --category food --tag meal
+```
+
+**메모 키워드 + 타입으로 검색**
+
+```bash
+python -m budget_app search --q 월세 --type expense
+```
+
+### 5. 예산 (budget)
+
+**12월 예산 저장**
+
+```bash
+python -m budget_app budget set --month 2026-12 --amount 500000
+```
+
+**예산 목록**
+
+```bash
 python -m budget_app budget list
+```
 
-# 카테고리 (add/remove는 대화형으로 이름 입력)
-python -m budget_app category add
+### 6. 월별 요약 (summary)
+
+**12월 요약 + 지출 TOP 3**  
+예산을 넘었으므로 사용률과 초과 경고가 함께 나옵니다.
+
+```bash
+python -m budget_app summary --month 2026-12 --top 3
+```
+
+**데이터가 없는 달**
+
+```bash
+python -m budget_app summary --month 2026-11
+```
+
+### 7. 카테고리 (category)
+
+**목록**
+
+```bash
 python -m budget_app category list
+```
+
+**추가**  
+카테고리명에 `hobby`를 입력합니다.
+
+```bash
+python -m budget_app category add
+```
+
+**삭제**  
+`food`를 입력하면 쓰는 거래가 있어 막히고, `hobby`를 입력하면 삭제됩니다.
+
+```bash
 python -m budget_app category remove
+```
 
-# 수정 (옵션 방식으로 고정: 바꿀 항목만 지정)
-python -m budget_app update --id TX-000001 --amount 20000 --memo "점심 회식"
+### 8. 수정 (update)
 
-# 삭제
-python -m budget_app delete --id TX-000001
+**금액과 메모 바꾸기**
 
-# 가져오기 / 내보내기
-python -m budget_app import --from import.csv
-python -m budget_app export --out export.csv --month 2024-01
-python -m budget_app export --out export.csv --from 2024-01-01 --to 2024-03-31
+```bash
+python -m budget_app update --id TX-000003 --amount 15000 --memo "점심 김밥, 음료"
+```
+
+### 9. 삭제 (delete)
+
+**있는 거래 삭제**
+
+```bash
+python -m budget_app delete --id TX-000004
+```
+
+**없는 거래 삭제 (오류 안내)**
+
+```bash
+python -m budget_app delete --id TX-999999
+```
+
+**바로 앞 명령의 종료 코드 확인**  
+오류였으므로 `1`이 나옵니다(정상 종료는 `0`). PowerShell에서는 `$LASTEXITCODE`
+
+```bash
+echo $?
+```
+
+### 10. 내보내기 (export)
+
+**월 단위로 내보내기**
+
+```bash
+python -m budget_app export --out export.csv --month 2026-12
+```
+
+**기간으로 내보내기**
+
+```bash
+python -m budget_app export --out export.csv --from 2026-12-01 --to 2026-12-10
+```
+
+**조건 없이 내보내기 (오류 안내)**
+
+```bash
+python -m budget_app export --out export.csv
+```
+
+### 11. 도움말 (--help)
+
+**전체 명령 목록**
+
+```bash
+python -m budget_app --help
+```
+
+**명령별 사용법 (예: search)**
+
+```bash
+python -m budget_app search --help
 ```
 
 ### 보너스 과제
