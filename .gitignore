@@ -1,0 +1,6 @@
+# 실행하면 생기는 파일 (올리지 않음)
+__pycache__/
+*.pyc
+data/
+*.tmp
+export.csv
