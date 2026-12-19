@@ -366,6 +366,19 @@ def _write_jsonl(path: Path, rows: Iterable[dict]) -> None:
     os.replace(tmp, path)
 ```
 
+**함수의 흐름**
+
+| 순서 | 코드 | 하는 일 |
+|---|---|---|
+| ① | `tmp = path.with_suffix(...)` | 임시 파일 이름을 정합니다. `transactions.jsonl` → `transactions.jsonl.tmp` |
+| ② | `with tmp.open("w", ...) as f:` | 원본이 아니라 **임시 파일**을 쓰기 모드로 엽니다. `with`가 끝나면 파일이 자동으로 닫힙니다. |
+| ③ | `for row in rows:` / `f.write(...)` | 받은 데이터를 하나씩 꺼내 **JSON 한 줄**로 씁니다. `rows`는 제너레이터여도 되므로 전체를 메모리에 올리지 않습니다. `ensure_ascii=False`는 한글을 그대로 저장합니다. |
+| ④ | `f.flush()` | Python이 모아 둔 내용을 운영체제에 넘깁니다. |
+| ⑤ | `os.fsync(f.fileno())` | 운영체제가 모아 둔 내용까지 **디스크에 실제로 기록**하고, 끝날 때까지 기다립니다. |
+| ⑥ | `os.replace(tmp, path)` | 파일을 닫은 뒤(`with` 바깥), 임시 파일을 원본 이름으로 **한 번에 바꿔치기**합니다. |
+
+④⑤를 하는 이유: 컴퓨터는 빠르게 일하려고 쓴 내용을 잠깐 모아 뒀다가 디스크에 씁니다. 디스크에 닿기 전에 바꿔치기하고 전원이 꺼지면 원본도 새 내용도 잃을 수 있으므로, **디스크에 다 쓴 것을 확인한 다음에** 바꿔치기합니다.
+
 **update 도중 프로그램이 꺼지면?** 쓰고 있던 것은 임시 파일(`transactions.jsonl.tmp`)이므로 **원본은 그대로** 남습니다. `os.replace`는 파일을 한 번에 바꿔치기하기 때문에 "반쯤 바뀐 원본"이 생기지 않습니다.
 
 ### 5-2. 계층별 책임
@@ -395,6 +408,17 @@ def iter_all(self) -> Iterator[Transaction]:
             yield tx
 ```
 
+**함수의 흐름**
+
+| 순서 | 코드 | 하는 일 |
+|---|---|---|
+| ① | `with self.path.open(...) as f:` | 거래 파일을 읽기 모드로 엽니다. 파일 위치(`self.path`)는 저장소가 만들어질 때(`__init__`) `data/transactions.jsonl`로 정해 둡니다. |
+| ② | `for line_no, line in enumerate(f, start=1):` | 파일에서 **한 줄씩** 꺼내며 1부터 줄 번호를 붙입니다. 파일 전체를 한꺼번에 읽지 않습니다. |
+| ③ | `if not line.strip(): continue` | 빈 줄은 건너뜁니다. |
+| ④ | `Transaction(**json.loads(line))` | JSON 글자 한 줄 → 사전(dict) → 거래 양식(`Transaction`)으로 바꿉니다. |
+| ⑤ | `except ...: raise AppError(...)` | 줄이 망가졌으면(반만 써진 JSON, 칸이 맞지 않음) **몇 번째 줄인지** 원인과 힌트를 담아 멈춥니다. |
+| ⑥ | `yield tx` | 거래 하나를 건네주고 **여기서 멈춰 기다립니다.** 받는 쪽이 다음 것을 달라고 하면 ②로 돌아가 다음 줄을 읽습니다. |
+
 - **`return`**은 결과를 한꺼번에 돌려주고 끝납니다. 거래 10만 건을 리스트로 돌려주려면 10만 건을 모두 메모리에 올려야 합니다.
 - **`yield`**는 거래를 **하나** 건네주고 멈춰서 기다립니다. 다음 것을 달라고 할 때 그 다음 줄을 읽습니다. 그래서 메모리에는 항상 한 줄만 있습니다.
 - 물탱크에 물을 다 받아 두는 대신, 수도꼭지에서 필요한 만큼 한 컵씩 받는 것과 같습니다.
@@ -422,6 +446,17 @@ def handle_errors(func: Callable) -> Callable:
             sys.exit(2)
     return wrapper
 ```
+
+**함수의 흐름**
+
+| 순서 | 코드 | 하는 일 |
+|---|---|---|
+| ① | `def handle_errors(func)` | 포장할 명령 함수(예: `cmd_add`)를 `func`로 받습니다. |
+| ② | `def wrapper(*args, **kwargs):` | 원래 함수를 감쌀 **새 함수**를 만듭니다. `*args, **kwargs`로 어떤 값이 와도 그대로 받습니다. |
+| ③ | `return func(*args, **kwargs)` | `try` 안에서 **원래 명령을 그대로 실행**합니다. 문제가 없으면 결과를 돌려주고 끝납니다(종료 코드 0). |
+| ④ | `except AppError` → `sys.exit(1)` | **예상한 오류**(없는 id, 잘못된 날짜 등)면 `[오류]`·`[힌트]`를 출력하고 종료 코드 1로 끝냅니다. |
+| ⑤ | `except Exception` → `sys.exit(2)` | **예상하지 못한 오류**면 같은 모양으로 안내하고 종료 코드 2로 끝냅니다. 스택트레이스 대신 원인과 힌트를 보여 줍니다. |
+| ⑥ | `return wrapper` | 완성된 새 함수를 돌려줍니다. 이 함수가 원래 이름(`cmd_add`) 자리에 들어갑니다. |
 
 `cli.py`의 명령 13개에 이름표처럼 붙여 씁니다.
 
